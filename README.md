@@ -1,6 +1,6 @@
 # VibeSpec
 
-VibeSpec is an AI-powered assistant that helps you create API definitions using TypeSpec from natural language descriptions. It converts your service ideas into structured, well-documented TypeSpec definitions that are ready to implement.
+VibeSpec is an AI-powered voice and text assistant that helps you create API definitions using TypeSpec from natural language descriptions. It supports **GCP (Vertex AI)**, **Gemini Developer API**, and **Azure OpenAI + Azure Speech**, with free offline neural text-to-speech powered by **Kokoro ONNX**.
 
 ```
  _    ___ __        _____
@@ -13,95 +13,118 @@ VibeSpec is an AI-powered assistant that helps you create API definitions using 
 
 ## Features
 
-- **Conversational Interface**: Describe your API needs in natural language.
-- **Guided Design Process**: VibeSpec helps you refine your API definitions iteratively.
-- **TypeSpec Code Generation**: Produces syntactically correct TypeSpec code with proper documentation.
-- **Best Practice Recommendations**: Suggests improvements for robustness, maintainability, and performance.
-- **Text-to-Speech Support**: Uses `pyttsx3` for local speech synthesis.
-- **Speech Recognition**: Supports microphone input using Azure Cognitive Services Speech SDK.
-- **Exit Command**: Allows users to exit the session by typing "exitnow" or saying it via speech input.
+- **Multi-Cloud Support**: Switch between `--provider gcp` (Vertex AI), `--provider gemini` (AI Studio API key), and `--provider azure` (Azure OpenAI + Azure Speech).
+- **Voice & Text Input**: Speak naturally into your microphone (adaptive noise calibration with Enter-to-stop on GCP/Gemini, or Azure Speech SDK on Azure) or pass `--text`.
+- **Offline Neural Text-to-Speech**: Uses `kokoro-onnx` locally (auto-cached in `~/.cache/vibespec/kokoro/` on first run), with automatic fallback to OS speech (`say` on macOS, `pyttsx3` elsewhere).
+- **Live Streaming & Pipelined Speech**: Streams responses live to the terminal and pipelines Kokoro TTS sentence-by-sentence while the model is still generating—stripping markdown and skipping code fences automatically.
+- **Direct `.tsp` File Output**: Saves generated TypeSpec specs into `output/<service>.tsp` (updating the same file in place on revisions) and confirms aloud whether the spec will do or needs changes.
+- **Pre-Demo Preflight (`--check`)**: Verifies auth, model reachability, microphone signal, and TTS before a live demo.
+- **Exit Command**: Type `exitnow` or say `"exit now"` to end the session.
 
 ## Prerequisites
 
-- Python 3.7+
-- Azure OpenAI API access
-- Azure Cognitive Services Speech SDK access
-- `pyttsx3` for local text-to-speech
+- **Python 3.11+**
+- One of:
+  - **GCP (Vertex AI)**: A GCP project with Vertex AI enabled (`aiplatform.googleapis.com`) and ADC (`gcloud auth application-default login`)
+  - **Gemini API (quick local testing)**: A `GEMINI_API_KEY`
+  - **Azure**: Azure OpenAI access and Azure Cognitive Services Speech SDK credentials
 
 ## Setup
 
-1. Clone the repository:
-   ```
-   git clone https://github.com/yourusername/vibespec.git
-   cd vibespec
+1. Create a virtual environment and install dependencies for your provider(s):
+
+   ```bash
+   # GCP / Gemini + offline Kokoro TTS
+   uv venv --python 3.11 .venv
+   uv pip install --python .venv/bin/python -e ".[gcp,tts]"
+
+   # Azure + offline Kokoro TTS
+   uv pip install --python .venv/bin/python -e ".[azure,tts]"
+
+   # Everything (Azure + GCP + TTS + tests)
+   uv pip install --python .venv/bin/python -e ".[all,dev]"
    ```
 
-2. Install dependencies:
-   ```
-   pip install openai azure-cognitiveservices-speech python-dotenv pyttsx3
+2. Copy `.env.example` to `.env` and fill in the variables for your provider:
+
+   ```bash
+   cp .env.example .env
    ```
 
-3. Create a `.env` file in the project root with the following variables:
+   **GCP / Vertex AI (`--provider gcp`):**
+   ```env
+   GOOGLE_CLOUD_PROJECT=your_gcp_project_id
+   GOOGLE_CLOUD_LOCATION=us-central1
+   GCP_MODEL=gemini-2.5-flash
    ```
-   AZURE_OPENAI_API_ENDPOINT=your_azure_openai_endpoint
+   Authenticate locally once:
+   ```bash
+   gcloud auth application-default login
+   ```
+
+   **Gemini Developer API (`--provider gemini`):**
+   ```env
+   GEMINI_API_KEY=your_gemini_api_key
+   GEMINI_MODEL=gemini-2.5-flash
+   ```
+
+   **Azure (`--provider azure`):**
+   ```env
+   AZURE_OPENAI_API_ENDPOINT=https://your-resource.openai.azure.com/
    AZURE_OPENAI_API_KEY=your_azure_openai_key
-   AZURE_OPENAI_API_VERSION=your_azure_openai_version
-   AZURE_TTS_REGION=your_azure_tts_region
-   AZURE_TTS_API_KEY=your_azure_tts_key
+   AZURE_OPENAI_API_VERSION=2024-06-01
+   AZURE_OPENAI_DEPLOYMENT=gpt-4o
    SPEECH_KEY=your_azure_speech_key
-   SPEECH_REGION=your_azure_speech_region
+   SPEECH_REGION=eastus
    ```
 
 ## Usage
 
-1. Start VibeSpec:
-   ```
-   python vibespec.py --text  # For text input
-   python vibespec.py         # For speech input
-   ```
+Run a quick pre-demo preflight check:
 
-2. Describe your API or service requirements in natural language.
+```bash
+.venv/bin/python vibespec.py --provider gcp --check
+```
 
-3. VibeSpec will guide you through refining your API design, asking clarifying questions when needed.
+Start VibeSpec:
 
-4. When you're ready for code generation, VibeSpec will ask for your permission to create a TypeSpec draft.
+```bash
+# GCP (Vertex AI) with voice input and offline Kokoro TTS
+.venv/bin/python vibespec.py --provider gcp
 
-5. Review the generated TypeSpec code and iterate as needed.
+# Quick local testing with a Gemini API key (voice or text)
+.venv/bin/python vibespec.py --provider gemini
+.venv/bin/python vibespec.py --provider gemini --text
 
-6. Type `exitnow` or say "exit now" to end the session.
+# Azure OpenAI + Azure Speech (default if VIBESPEC_PROVIDER is unset)
+.venv/bin/python vibespec.py --provider azure
 
-## Example Workflow
+# Override model, output directory, or TTS engine
+.venv/bin/python vibespec.py --provider gcp --model gemini-2.5-pro
+.venv/bin/python vibespec.py --provider gemini --output-dir specs
+.venv/bin/python vibespec.py --provider gcp --tts os     # macOS say / pyttsx3
+.venv/bin/python vibespec.py --provider gcp --tts none   # silent mode
+```
 
-1. **User**: "I want to create an API for a pet adoption service."
-2. **VibeSpec**: Asks about specific requirements, data models, and operations.
-3. **User**: Provides details about pets, adoption process, etc.
-4. **VibeSpec**: "I'm ready to create a TypeSpec draft for your pet adoption service. Would you like me to proceed?"
-5. **User**: "Yes, please."
-6. **VibeSpec**: Generates complete TypeSpec code for the pet adoption service API.
+### Live Demo Tips (GCP / Gemini Voice)
 
-## How It Works
+- VibeSpec calibrates to ambient room noise for ~0.2 s at the start of each turn, downsamples high-rate USB mics (e.g., 48 kHz) to 16 kHz for faster uploads, and stops automatically after ~1.2 s of trailing silence (tunable via `VIBESPEC_SILENCE_SEC`).
+- In a noisy room, press **Enter** at any time while speaking to stop recording immediately and submit your prompt.
+- Keep `output/<service>.tsp` open in your editor during a demo—revisions overwrite the same file in place while VibeSpec confirms aloud whether the spec will do or needs changes.
+- On the first run with `--tts kokoro`, VibeSpec downloads `kokoro-v1.0.onnx` and `voices-v1.0.bin` (~336 MB total) to `~/.cache/vibespec/kokoro/`. Run `--check` once before your demo so the cache is warm.
+- `gemini-2.5-flash` defaults to `thinking_budget=0` for snappy conversational latency (override via `GCP_THINKING_BUDGET`).
 
-VibeSpec leverages Azure OpenAI's GPT-4 models to understand your requirements and generate TypeSpec definitions. The assistant is designed to:
+## Running Tests
 
-1. Parse your natural language descriptions.
-2. Guide you to a comprehensive API design.
-3. Generate valid TypeSpec code with proper documentation.
-4. Help you refine the design iteratively.
-
-## TypeSpec Integration
-
-The generated TypeSpec code follows best practices and can be directly used with the TypeSpec compiler. The output includes:
-
-- Service definition.
-- Data models with documentation.
-- Operation specifications with parameters and responses.
-- Error handling definitions.
+```bash
+.venv/bin/pytest -v
+```
 
 ## Troubleshooting
 
-- If you encounter connection errors, the application will automatically retry up to 3 times.
-- Check your `.env` file if you get authentication errors.
-- Ensure you have proper network connectivity to Azure services.
+- **macOS microphone returns silence**: Grant Microphone permission to your Terminal or IDE in **System Settings > Privacy & Security > Microphone**, then verify with `--check`.
+- **GCP auth errors**: Run `gcloud auth application-default login` (or set `GOOGLE_APPLICATION_CREDENTIALS`) and ensure the Vertex AI API (`aiplatform.googleapis.com`) is enabled.
+- **Kokoro TTS unavailable**: VibeSpec automatically falls back to native OS speech (`say` on macOS, `pyttsx3` elsewhere) if Kokoro cannot initialize.
 
 ## License
 

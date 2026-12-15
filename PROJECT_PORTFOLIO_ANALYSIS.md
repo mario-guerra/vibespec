@@ -8,22 +8,23 @@ VibeSpec is an innovative AI-powered conversational assistant that transforms th
 ### Technologies
 
 **Core AI/ML Technologies:**
-- **Azure OpenAI GPT-4**: Advanced language model for natural language understanding and TypeSpec code generation
-- **Azure Cognitive Services Speech SDK**: Enterprise-grade speech recognition for voice input processing
-- **Natural Language Processing**: Intent recognition and requirement extraction from conversational input
+- **Google Cloud Vertex AI & Gemini Developer API (`google-genai`)**: Gemini 2.5 Flash (default for low-latency voice turns with `thinking_budget=0`) and Gemini 2.5 Pro (opt-in) for conversational API design, TypeSpec code generation, and jargon-accurate audio transcription
+- **Azure OpenAI (`openai`)**: GPT-4o (or custom deployment via `AZURE_OPENAI_DEPLOYMENT`) for full backward-compatible Azure support
+- **Multi-Cloud Speech-to-Text**: Adaptive local microphone capture (`sounddevice` + `numpy`, auto-probing mic sample rate and downsampling to 16 kHz) transcribed by Gemini Flash on GCP/Gemini, plus Azure Cognitive Services Speech SDK on Azure
+- **Offline Neural Text-to-Speech (`kokoro-onnx`)**: 82M-parameter local ONNX neural TTS with automatic fallback to OS speech (`say` on macOS, `pyttsx3` on Windows/Linux)
 
 **Supporting Technologies:**
-- **Python 3.7+**: Core application framework
-- **pyttsx3**: Local text-to-speech synthesis for accessibility
-- **TypeSpec**: Microsoft's modern API definition language (successor to OpenAPI/Swagger)
-- **Azure Cloud Services**: Scalable cloud infrastructure for AI services
-- **dotenv**: Secure environment configuration management
+- **Python 3.11+**: Core runtime with `pyproject.toml` optional dependency extras (`azure`, `gcp`, `tts`, `all`, `dev`) and lazy SDK imports
+- **TypeSpec**: Microsoft's modern API definition language (compiles to OpenAPI/Swagger)
+- **GCP & Azure Cloud Services**: Switchable multi-cloud backend (`--provider gcp | gemini | azure`)
+- **python-dotenv & certifi**: Environment configuration management and reliable cross-platform TLS downloads
+- **pytest**: Automated unit test suite (32 tests covering providers, history rollback, streaming prose extraction, audio downsampling, and `.tsp` file output)
 
 **Integration Capabilities:**
-- RESTful API generation
+- RESTful API generation saved directly to `output/<service>.tsp` (in-place revisions during a session)
 - OpenAPI/Swagger compatibility through TypeSpec compilation
-- Multi-modal input (text and speech)
-- Streaming conversation interface
+- Multi-modal input (voice and text) with pre-demo preflight verification (`--check`)
+- Live token streaming with sentence-level pipelined TTS playback
 
 ### Problem Solved
 
@@ -40,31 +41,32 @@ VibeSpec addresses a critical pain point in software development and business di
 
 #### Key Architectural Decisions
 
-**1. Conversational Interface Design**
-- Implemented streaming chat interface for real-time interaction
-- Dual-mode input support (text and speech) for accessibility and convenience
-- Context-aware conversation management maintaining design session state
-- Intelligent exit pattern recognition using regex for natural session termination
+**1. Conversational Interface & Low-Latency Voice UX**
+- Live streaming responses with sentence-level pipelined TTS (`ProseStreamExtractor` + `AsyncSpeaker`) so speech starts on sentence one while the rest of the reply streams
+- Dual-mode input support (voice and `--text`) with concise spoken-turn rules (1–2 sentences, zero filler)
+- Stateless conversation history owned by the app—turns commit only after a complete response so failed calls never corrupt provider turn alternation
+- Direct `.tsp` file writing to `output/<service>.tsp` (derived from the generated `namespace`), updating the same file in place on revisions and confirming aloud whether the spec will do or needs changes
+- Regex exit command detection (`exitnow` / `"exit now"`) and pre-demo `--check` preflight verifying auth, model ping, mic amplitude, and TTS
 
-**2. AI Integration Architecture**
-- Azure OpenAI integration with GPT-4o model for superior code generation capabilities
-- Robust error handling with automatic retry logic (3 attempts) for API resilience
-- Streaming response processing for immediate user feedback
-- Separation of conversational responses (spoken) from code output (printed)
+**2. Multi-Cloud AI Integration Architecture**
+- Clean provider abstraction ([providers.py](providers.py)) with lazy imports so GCP-only, Gemini-only, and Azure-only installations all run without unneeded SDKs
+- **GCP (`--provider gcp`)**: Vertex AI via `google-genai` and Application Default Credentials (ADC)
+- **Gemini API (`--provider gemini`)**: `GEMINI_API_KEY` for zero-setup local testing with full voice support
+- **Azure (`--provider azure`)**: Preserved Azure OpenAI (`AzureOpenAI`) and Azure Speech SDK integration
+- Transient-error retries before stream emission (never retrying mid-stream to avoid duplicated partial output)
 
-**3. Speech Processing Pipeline**
-- Azure Speech SDK integration for enterprise-grade voice recognition
-- Configurable silence timeout (6 seconds) optimized for natural conversation
-- Local text-to-speech using pyttsx3 for offline capability and privacy
-- Comprehensive error handling for speech service failures
+**3. Speech Input & Offline Neural TTS Pipeline**
+- **GCP / Gemini voice input**: `sounddevice` probes the mic's native sample rate (e.g., 48 kHz USB mics), calibrates ambient room noise for 0.2 s, auto-stops after ~1.2 s of silence (or immediately on **Enter** in noisy rooms), downsamples to 16 kHz WAV, and transcribes via `gemini-2.5-flash` with `thinking_budget=0` for high accuracy on TypeSpec/API jargon
+- **Azure voice input**: Azure Cognitive Services Speech SDK with 6-second silence timeout
+- **Offline neural TTS**: `kokoro-onnx` (auto-cached in `~/.cache/vibespec/kokoro/` with `certifi` SSL) plays directly via `sounddevice`, with automatic fallback to macOS `say` or `pyttsx3` so demos never go silent; playback drains completely before reopening the mic
 
 #### Data Processing Approach
 
 **Input Processing:**
-- Natural language parsing through GPT-4's advanced language understanding
+- Natural language parsing through Gemini 2.5 or GPT-4o
+- Domain-tuned audio transcription preserving technical API terms (`TypeSpec`, `OpenAPI`, `CRUD`, `int32`, `utcDateTime`, `@route`)
 - Context extraction from conversational requirements gathering
-- Intent recognition for API design patterns and business logic
-- Validation of user inputs and requirement completeness
+- Automatic extraction and atomic writing of fenced TypeSpec blocks to `.tsp` files (ignoring truncated blocks)
 
 **Knowledge Integration:**
 - Extensive TypeSpec syntax examples embedded in system prompts
@@ -75,29 +77,30 @@ VibeSpec addresses a critical pain point in software development and business di
 #### Model Selection and Training Process
 
 **Model Architecture:**
-- **Primary Model**: Azure OpenAI GPT-4o - selected for superior code generation and natural language understanding
-- **Speech Recognition**: Azure Cognitive Services Speech-to-Text - enterprise-grade accuracy and multi-language support
-- **Text-to-Speech**: pyttsx3 local synthesis - offline capability and customizable voice options
+- **GCP / Gemini Primary Model**: Gemini 2.5 Flash (`thinking_budget=0` on chat and STT for low-latency voice interaction; `--model gemini-2.5-pro` opt-in for heavier spec reasoning)
+- **Azure Primary Model**: Azure OpenAI GPT-4o (configurable via `AZURE_OPENAI_DEPLOYMENT` or `--model`)
+- **Speech Recognition**: Gemini 2.5 Flash audio transcription (`sounddevice` adaptive capture) on GCP/Gemini; Azure Cognitive Services Speech-to-Text on Azure
+- **Text-to-Speech**: Kokoro ONNX (`kokoro-v1.0.onnx`) local neural synthesis—free, offline, cross-provider—with automatic OS fallback (`say` / `pyttsx3`)
 
 **Prompt Engineering:**
-- Comprehensive system prompt with role definition and behavioral guidelines
+- Voice-first system prompt enforcing crisp 1–2 sentence replies (<30 words), no filler praise, and one clarifying question per turn
 - Embedded canonical TypeSpec examples for consistent syntax generation
-- Conversational guidelines optimized for text-to-speech output
-- Iterative refinement instructions for collaborative design improvement
+- Pure-code output directive during spec generation so the runtime handles `.tsp` saving and spoken confirmation without double-asking
+- Iterative refinement loop updating the same `.tsp` file in place until approved
 
 #### Deployment Strategy
 
 **Local Development Environment:**
-- Simple Python script execution with minimal dependencies
-- Environment-based configuration using .env files
-- Cross-platform compatibility (Windows, macOS, Linux)
-- No complex infrastructure requirements for basic functionality
+- Modern Python 3.11+ packaging via `pyproject.toml` with optional extras (`uv pip install -e ".[gcp,tts]"`, `.[azure,tts]`, or `.[all,dev]`)
+- Environment-based configuration using `.env` (documented in `.env.example`)
+- Cross-platform compatibility (macOS, Windows, Linux) with OS-aware dependencies (skips `pyttsx3`/`pyobjc` bloat on macOS)
+- Automated 32-test `pytest` suite and 5-second `--check` preflight command
 
 **Cloud Integration:**
-- Azure OpenAI service for scalable AI processing
-- Azure Cognitive Services for speech processing
-- Secure API key management through environment variables
-- Network resilience with automatic retry mechanisms
+- Google Cloud Vertex AI (`aiplatform.googleapis.com` + ADC), Gemini Developer API (`GEMINI_API_KEY`), and Azure OpenAI + Azure Speech
+- Single-SDK GCP stack (`google-genai` powers both chat and speech transcription)
+- Secure credential management via ADC or `.env` variables
+- Network resilience with automatic retry mechanisms and safe history rollback
 
 **Scalability Considerations:**
 - Stateless conversation design enables easy horizontal scaling
@@ -192,7 +195,7 @@ Small businesses often struggle with digitizing their operations due to technica
 - **Innovation Acceleration**: Reduced technical barriers enable 3x faster feature development
 
 **Total Estimated ROI for Small Businesses:**
-- **Initial Investment**: Minimal (Azure credits + development time)
+- **Initial Investment**: Minimal (GCP/Gemini or Azure API usage + free offline Kokoro TTS)
 - **First Year Savings**: $10,000-$50,000 in development and consultation costs
 - **Ongoing Benefits**: $5,000-$15,000 annually in maintenance and efficiency gains
 - **Strategic Value**: Unmeasurable competitive advantages through improved technical capabilities
